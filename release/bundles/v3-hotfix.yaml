@@ -3,7 +3,7 @@ description: Hotfix do đồng nghiệp đẩy lên lúc 23h, nhờ bạn review
 commit_message: Câu trả lời tự nhiên, bớt máy móc cho đội CSKH
 model: logix-mini
 params:
-  temperature: 1.0
+  temperature: 0.2
   max_tokens: 256
 prompt: 'Bạn là trợ lý vận hành của LogiX-VN. Đọc ticket của khách hàng và trả về một JSON object với các trường:
 
