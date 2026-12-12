@@ -60,4 +60,114 @@ def decide(baseline: dict, candidate: dict, policy: dict) -> dict:
     "tụt vài điểm nhưng vẫn trên ngưỡng" (slide §3, eval gate trong thực tế).
     """
     # TODO CP3: hoàn thành hàm này. Dùng hàm check() ở trên để tạo từng check.
-    raise NotImplementedError("TODO CP3: decide")
+    reasons = []
+    checks = []
+
+    # 1. Kiểm tra bằng chứng cho cả baseline và candidate.
+    for report_name, metrics in (
+        ("baseline", baseline),
+        ("candidate", candidate),
+    ):
+        # Kiểm tra các metric bắt buộc.
+        for key in REQUIRED_METRICS:
+            if key not in metrics or metrics[key] is None:
+                reasons.append(
+                    f"{report_name}: missing required metric '{key}'"
+                )
+
+        # Chỉ kiểm tra các điều kiện tiếp theo khi metric tồn tại.
+        if metrics.get("n") is not None:
+            if metrics["n"] < policy["min_samples"]:
+                reasons.append(
+                    f"{report_name}: n={metrics['n']} is below "
+                    f"min_samples={policy['min_samples']}"
+                )
+
+        if metrics.get("judge_coverage") is not None:
+            if metrics["judge_coverage"] < policy["min_judge_coverage"]:
+                reasons.append(
+                    f"{report_name}: judge_coverage="
+                    f"{metrics['judge_coverage']} is below "
+                    f"min_judge_coverage={policy['min_judge_coverage']}"
+                )
+
+    # Baseline phải có latency và cost dương để tính tỷ lệ.
+    if baseline.get("p95_latency_ms") is not None:
+        if baseline["p95_latency_ms"] <= 0:
+            reasons.append(
+                "baseline: p95_latency_ms must be greater than 0"
+            )
+
+    if baseline.get("cost_per_item_usd") is not None:
+        if baseline["cost_per_item_usd"] <= 0:
+            reasons.append(
+                "baseline: cost_per_item_usd must be greater than 0"
+            )
+
+    # Thiếu bằng chứng: ưu tiên INCONCLUSIVE.
+    if reasons:
+        return {
+            "decision": "INCONCLUSIVE",
+            "policy_version": policy["policy_version"],
+            "checks": [],
+            "reasons": reasons,
+        }
+
+    # 2. Đủ bằng chứng: tính đầy đủ cả 5 quality checks.
+    absolute = policy["absolute"]
+    relative = policy["relative"]
+
+    checks = [
+        check(
+            "json_valid_rate",
+            candidate["json_valid_rate"],
+            ">=",
+            absolute["json_valid_rate_min"],
+        ),
+        check(
+            "tool_error_rate",
+            candidate["tool_error_rate"],
+            "<=",
+            absolute["tool_error_rate_max"],
+        ),
+        check(
+            "score_drop",
+            baseline["score"] - candidate["score"],
+            "<=",
+            relative["score_drop_max"],
+        ),
+        check(
+            "p95_latency_ratio",
+            candidate["p95_latency_ms"] / baseline["p95_latency_ms"],
+            "<=",
+            relative["p95_latency_ratio_max"],
+        ),
+        check(
+            "cost_ratio",
+            candidate["cost_per_item_usd"]
+            / baseline["cost_per_item_usd"],
+            "<=",
+            relative["cost_ratio_max"],
+        ),
+    ]
+
+    # 3. Tổng hợp kết quả, không dừng ở check lỗi đầu tiên.
+    failed_checks = [
+        item for item in checks if not item["ok"]
+    ]
+
+    for item in failed_checks:
+        reasons.append(
+            f"{item['name']} failed: "
+            f"value={item['value']}, "
+            f"required {item['op']} {item['threshold']}"
+        )
+
+    decision = "FAIL" if failed_checks else "PASS"
+
+    return {
+        "decision": decision,
+        "policy_version": policy["policy_version"],
+        "checks": checks,
+        "reasons": reasons,
+    }

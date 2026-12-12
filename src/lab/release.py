@@ -64,7 +64,81 @@ def decide_and_record(*, release_id: str, gate_result: dict, candidate, baseline
        production_version_after = version đang giữ nhãn production SAU khi xử lý xong.
     """
     # TODO CP4: hoàn thành hàm này.
-    raise NotImplementedError("TODO CP4: decide_and_record")
+    # 1. Đăng ký candidate (version là bất biến).
+    candidate_entry = registry.register(candidate)
+    candidate_version = candidate_entry["version"]
+    decision = gate_result["decision"]
+
+    # 2. Kiểm tra override nếu được cung cấp.
+    valid_override = False
+    if override is not None:
+        allowed_names = policy["allowed_overrides"]
+        if (
+            override.get("name") not in allowed_names
+            or not isinstance(override.get("reason"), str)
+            or not override["reason"].strip()
+            or not isinstance(override.get("ticket"), str)
+            or not override["ticket"].strip()
+        ):
+            raise ValueError(
+                "Invalid override: name must be allowed, "
+                "reason and ticket must be non-empty strings."
+            )
+        valid_override = True
+
+    # 3. Quyết định hành động.
+    if decision == "PASS":
+        action = "promoted"
+        registry.set_label(
+            candidate_version,
+            "production",
+            reason=f"release {release_id}: gate PASS",
+        )
+    elif valid_override:
+        action = "override-promoted"
+        registry.set_label(
+            candidate_version,
+            "production",
+            reason=(
+                f"release {release_id}: override "
+                f"{override['name']} - {override['reason']}"
+            ),
+        )
+    elif decision == "FAIL":
+        action = "blocked"
+    elif decision == "INCONCLUSIVE":
+        action = "paused"
+    else:
+        raise ValueError(f"Unknown gate decision: {decision}")
+
+    # 4. Đọc production version sau khi xử lý.
+    production_entry = registry.by_label("production")
+
+    # 5. Tạo audit record đầy đủ.
+    record = {
+        "release_id": release_id,
+        "timestamp": now(),
+        "actor": actor,
+        "stage": "production",
+        "decision": decision,
+        "action": action,
+        "candidate_version": candidate_version,
+        "candidate_digest": candidate.digest,
+        "baseline_version": baseline_entry["version"],
+        "baseline_digest": baseline_entry["digest"],
+        "policy_version": policy["policy_version"],
+        "dataset_version": dataset_version,
+        "evidence": evidence,
+        "override": override,
+        "production_version_after": (
+            production_entry["version"] if production_entry else None
+        ),
+    }
+
+    # 6. Append-only audit log.
+    append_audit(audit_path, record)
+
+    return record
 
 
 # ---------------------------------------------------------------------------
